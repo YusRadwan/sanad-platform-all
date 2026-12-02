@@ -1,0 +1,214 @@
+# Builds Sanad (React frontend + Laravel backend) and uploads it to Hostinger
+# over FTP on every push to main (or by hand from the Actions tab).
+#
+# Needs these repository secrets (Settings → Secrets and variables → Actions):
+#   FTP_SERVER, FTP_USERNAME, FTP_PASSWORD
+# Optional repository variables (same page, "Variables" tab), paths as the FTP
+# account sees them — check them once in FileZilla before the first run:
+#   FTP_FRONTEND_DIR  default: /domains/sanad.yusufradwan.com/public_html/
+#   FTP_BACKEND_DIR   default: /domains/sanad.yusufradwan.com/sanad-backend/
+#   SITE_URL          default: https://sanad.yusufradwan.com
+#
+# Layout on the server (see deploy/hostinger/README.md):
+#   public_html/    built SPA + api.php (bridge to Laravel) + .htaccess
+#   sanad-backend/  Laravel app + vendor/, OUTSIDE the web root
+#
+# First run (sanad-backend/ has no artisan yet) uploads everything and creates
+# the storage/ folders. Every later run first downloads the live site and keeps
+# it as a 30-day artifact ("live-backup-before-<commit>") so any deploy can be
+# rolled back by hand.
+#
+# Never touched on the server: sanad-backend/.env and the contents of
+# sanad-backend/storage/ (uploads, logs, sessions).
+# Database migrations are NOT run here — import new ones from phpMyAdmin.
+name: Deploy Sanad to Hostinger (FTP)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hostinger-ftp
+  cancel-in-progress: false
+
+env:
+  FRONT_DIR: ${{ vars.FTP_FRONTEND_DIR || '/domains/sanad.yusufradwan.com/public_html/' }}
+  BACK_DIR: ${{ vars.FTP_BACKEND_DIR || '/domains/sanad.yusufradwan.com/sanad-backend/' }}
+  SITE_URL: ${{ vars.SITE_URL || 'https://sanad.yusufradwan.com' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── 1) Build everything first: a failed build never touches the server ──
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, xml, curl, zip, bcmath, fileinfo
+          tools: composer:v2
+          coverage: none
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          test -s dist/index.html
+
+      - name: Install backend dependencies (no dev)
+        working-directory: backend
+        run: |
+          composer install --no-dev --optimize-autoloader --no-interaction --no-progress
+          find app routes config database bootstrap -name '*.php' -print0 | xargs -0 -n1 php -l > /tmp/lint.log \
+            || { grep -v '^No syntax errors' /tmp/lint.log; exit 1; }
+
+      - name: Assemble release folders
+        run: deploy/hostinger/build-release.sh release
+
+      # ── 2) FTP login + safety checks ────────────────────────────────────────
+      # Accept the server written as ftp://host, host/, or with stray spaces.
+      - name: Normalize FTP host and user
+        env:
+          RAW: ${{ secrets.FTP_SERVER }}
+          RAW_USER: ${{ secrets.FTP_USERNAME }}
+          RAW_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          user="$(printf '%s' "$RAW_USER" | tr -d '[:space:]')"
+          echo "::add-mask::$user"
+          echo "FTP_USER=$user" >> "$GITHUB_ENV"
+          echo "username: ${#RAW_USER} chars (trimmed ${#user}), starts with u+digits: $([[ $user =~ ^u[0-9]+ ]] && echo yes || echo no)"
+          echo "password: ${#RAW_PASS} chars, leading/trailing space: $([[ $RAW_PASS =~ ^[[:space:]]|[[:space:]]$ ]] && echo YES || echo no)"
+          host="$(printf '%s' "$RAW" | tr -d '[:space:]')"
+          host="${host#ftp://}"; host="${host#ftps://}"; host="${host%%/*}"; host="${host%%:*}"
+          if [ -z "$host" ]; then echo "::error::FTP_SERVER secret is empty"; exit 1; fi
+          echo "::add-mask::$host"
+          echo "FTP_HOST=$host" >> "$GITHUB_ENV"
+          sudo apt-get install -y -qq lftp >/dev/null
+
+      # The web root must exist (subdomain created in hPanel). If the backend
+      # folder already has artisan this is a normal deploy and the web root must
+      # already have api.php; otherwise it's the first deploy.
+      - name: Check FTP login and target folders
+        env:
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          run() { lftp -e "set ftp:ssl-allow no; set net:max-retries 1; set net:timeout 20; $1; bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"; }
+          echo "--- FTP root listing:"; run "ls /; ls; ls domains" | awk '{print $NF}' || true
+          if ! front="$(run "cls -1a $FRONT_DIR" 2>&1)"; then
+            echo "::error::Cannot open '$FRONT_DIR' — create the subdomain sanad.yusufradwan.com in hPanel, or set the FTP_FRONTEND_DIR variable to its web root as this FTP account sees it"; exit 1; fi
+          back="$(run "cls -1a $BACK_DIR" 2>/dev/null || true)"
+          if printf '%s\n' "$back" | grep -q 'artisan'; then
+            if ! printf '%s\n' "$front" | grep -q 'api.php'; then
+              echo "::error::'$BACK_DIR' is a live backend but '$FRONT_DIR' has no api.php — check FTP_FRONTEND_DIR"; exit 1; fi
+            echo "FIRST_DEPLOY=false" >> "$GITHUB_ENV"
+            echo "Existing install found — normal deploy."
+          else
+            echo "FIRST_DEPLOY=true" >> "$GITHUB_ENV"
+            echo "::notice::First deploy: '$BACK_DIR' has no Laravel install yet — uploading everything."
+          fi
+
+      # ── 3) Backup the live site before anything is overwritten ──────────────
+      # vendor/ is left out (rebuilt from composer.lock), as are .env and
+      # storage/ (never touched by this workflow).
+      - name: Back up the live site
+        if: env.FIRST_DEPLOY == 'false'
+        env:
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          mkdir -p live-backup/public_html live-backup/sanad-backend
+          lftp -e "set ftp:ssl-allow no; set net:max-retries 2; set net:timeout 30; \
+            mirror --parallel=4 $FRONT_DIR live-backup/public_html; \
+            mirror --parallel=4 --exclude-glob vendor/ --exclude-glob .env --exclude-glob .env.* --exclude-glob storage/ $BACK_DIR live-backup/sanad-backend; \
+            bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"
+          front=$(find live-backup/public_html -type f | wc -l); back=$(find live-backup/sanad-backend -type f | wc -l)
+          echo "Backed up $front frontend files and $back backend files."
+          if [ "$front" -eq 0 ] || [ "$back" -eq 0 ]; then echo "::error::Backup is empty — nothing uploaded"; exit 1; fi
+          test -f live-backup/public_html/index.html || { echo "::error::Backup has no index.html — nothing uploaded"; exit 1; }
+
+      - name: Keep the backup
+        if: env.FIRST_DEPLOY == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-backup-before-${{ github.sha }}
+          path: live-backup/
+          retention-days: 30
+          include-hidden-files: true
+          if-no-files-found: error
+
+      # ── 4) Server folders Laravel writes to (idempotent) ────────────────────
+      - name: Prepare server folders
+        env:
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          B="${BACK_DIR%/}"
+          cmds="set ftp:ssl-allow no; set net:max-retries 2; set net:timeout 30; set cmd:fail-exit no"
+          for d in storage storage/app storage/app/public storage/app/private storage/framework \
+                   storage/framework/cache storage/framework/cache/data storage/framework/sessions \
+                   storage/framework/views storage/logs storage/uploads bootstrap bootstrap/cache; do
+            cmds="$cmds; mkdir -p -f $B/$d"
+          done
+          # storage/uploads must never execute anything (same file as in the repo)
+          cmds="$cmds; put -O $B/storage/uploads backend/storage/uploads/.htaccess"
+          # Hostinger's placeholder page would shadow index.html
+          if [ "$FIRST_DEPLOY" = "true" ]; then cmds="$cmds; rm -f ${FRONT_DIR%/}/default.php"; fi
+          lftp -e "$cmds; bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"
+
+      # ── 5) Upload: backend first, so the new frontend never meets an old API ─
+      - name: Upload backend
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ env.FTP_HOST }}
+          username: ${{ env.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./release/sanad-backend/
+          server-dir: ${{ env.BACK_DIR }}
+          state-name: .ftp-deploy-backend.json
+          timeout: 120000
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            .env
+            storage/**
+
+      - name: Upload frontend
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ env.FTP_HOST }}
+          username: ${{ env.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./release/public_html/
+          server-dir: ${{ env.FRONT_DIR }}
+          state-name: .ftp-deploy-frontend.json
+          timeout: 120000
+
+      # ── 6) Smoke test ───────────────────────────────────────────────────────
+      - name: Smoke test
+        run: |
+          ok=no
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' "$SITE_URL/api/v1/health" || true)
+            if [ "$code" = "200" ] && grep -q '"database":true' /tmp/health.json; then ok=yes; break; fi
+            sleep 6
+          done
+          curl -fsS "$SITE_URL/" | grep -qi '<html' && echo "Frontend OK" || echo "::warning::Home page did not return HTML"
+          if [ "$ok" = "yes" ]; then echo "API + database OK"; exit 0; fi
+          echo "health: HTTP $code — $(head -c 300 /tmp/health.json 2>/dev/null)"
+          if [ "$FIRST_DEPLOY" = "true" ]; then
+            echo "::warning::Files are uploaded. The API is not answering yet — expected on the first deploy until sanad-backend/.env is created and the database is imported (deploy/hostinger/README.md)."
+          else
+            echo "::error::API health check failed after deploy. The previous version is in this run's artifacts (live-backup-before-${{ github.sha }})."; exit 1
+          fi

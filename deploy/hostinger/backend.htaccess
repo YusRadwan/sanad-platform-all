@@ -1,0 +1,2 @@
+# Safety net: if this folder ever ends up inside a web root, deny everything.
+Require all denied
