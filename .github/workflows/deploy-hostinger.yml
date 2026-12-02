@@ -169,7 +169,12 @@ jobs:
           lftp -e "$cmds; bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"
 
       # ── 5) Upload: backend first, so the new frontend never meets an old API ─
+      # Hostinger's FTP sometimes resets a connection (ECONNRESET); each upload
+      # gets two more tries after a short pause. Re-sending files that already
+      # made it is harmless (they are simply overwritten).
       - name: Upload backend
+        id: up_back1
+        continue-on-error: true
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ env.FTP_HOST }}
@@ -179,6 +184,55 @@ jobs:
           server-dir: ${{ env.BACK_DIR }}
           state-name: .ftp-deploy-backend.json
           timeout: 120000
+          log-level: minimal
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            .env
+            storage/**
+
+      - name: Pause before retrying backend upload
+        if: steps.up_back1.outcome == 'failure'
+        run: sleep 30
+
+      - name: Upload backend — retry 1
+        id: up_back2
+        if: steps.up_back1.outcome == 'failure'
+        continue-on-error: true
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ env.FTP_HOST }}
+          username: ${{ env.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./release/sanad-backend/
+          server-dir: ${{ env.BACK_DIR }}
+          state-name: .ftp-deploy-backend.json
+          timeout: 120000
+          log-level: minimal
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            .env
+            storage/**
+
+      - name: Pause before retrying backend upload
+        if: steps.up_back1.outcome == 'failure' && steps.up_back2.outcome == 'failure'
+        run: sleep 30
+
+      - name: Upload backend — retry 2
+        if: steps.up_back1.outcome == 'failure' && steps.up_back2.outcome == 'failure'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ env.FTP_HOST }}
+          username: ${{ env.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./release/sanad-backend/
+          server-dir: ${{ env.BACK_DIR }}
+          state-name: .ftp-deploy-backend.json
+          timeout: 120000
+          log-level: minimal
           exclude: |
             **/.git*
             **/.git*/**
@@ -187,6 +241,8 @@ jobs:
             storage/**
 
       - name: Upload frontend
+        id: up_front1
+        continue-on-error: true
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ env.FTP_HOST }}
@@ -196,6 +252,44 @@ jobs:
           server-dir: ${{ env.FRONT_DIR }}
           state-name: .ftp-deploy-frontend.json
           timeout: 120000
+          log-level: minimal
+
+      - name: Pause before retrying frontend upload
+        if: steps.up_front1.outcome == 'failure'
+        run: sleep 30
+
+      - name: Upload frontend — retry 1
+        id: up_front2
+        if: steps.up_front1.outcome == 'failure'
+        continue-on-error: true
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ env.FTP_HOST }}
+          username: ${{ env.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./release/public_html/
+          server-dir: ${{ env.FRONT_DIR }}
+          state-name: .ftp-deploy-frontend.json
+          timeout: 120000
+          log-level: minimal
+
+      - name: Pause before retrying frontend upload
+        if: steps.up_front1.outcome == 'failure' && steps.up_front2.outcome == 'failure'
+        run: sleep 30
+
+      - name: Upload frontend — retry 2
+        if: steps.up_front1.outcome == 'failure' && steps.up_front2.outcome == 'failure'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ env.FTP_HOST }}
+          username: ${{ env.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./release/public_html/
+          server-dir: ${{ env.FRONT_DIR }}
+          state-name: .ftp-deploy-frontend.json
+          timeout: 120000
+          log-level: minimal
+
 
       # ── 6) Smoke test ───────────────────────────────────────────────────────
       - name: Smoke test
