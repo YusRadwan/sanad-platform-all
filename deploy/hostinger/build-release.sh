@@ -12,6 +12,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-$ROOT/release}"
+mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"   # absolute: later steps cd elsewhere
 HERE="$ROOT/deploy/hostinger"
 
 test -s "$ROOT/frontend/dist/index.html" || { echo "frontend/dist missing — run npm run build first" >&2; exit 1; }
@@ -38,6 +39,10 @@ tar -C "$ROOT/backend" \
   -cf - . | tar -C "$OUT/sanad-backend" -xf -
 cp "$ROOT/backend/.env.production.example" "$OUT/sanad-backend/.env.production.example"
 cp "$HERE/backend.htaccess" "$OUT/sanad-backend/.htaccess"
+# Empty storage/ layout (only the repo's .gitignore/.htaccess placeholders).
+# The installer copies in whatever the live storage/ is missing, never more.
+(cd "$ROOT/backend/storage" && find . -type f \( -name .gitignore -o -name .htaccess \) -print0 \
+  | while IFS= read -r -d '' f; do mkdir -p "$OUT/sanad-backend/storage-skeleton/$(dirname "$f")"; cp "$f" "$OUT/sanad-backend/storage-skeleton/$f"; done)
 
 echo "public_html:   $(find "$OUT/public_html" -type f | wc -l) files"
 echo "sanad-backend: $(find "$OUT/sanad-backend" -type f | wc -l) files"

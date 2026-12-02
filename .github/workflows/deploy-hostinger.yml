@@ -14,10 +14,15 @@
 #   public_html/    built SPA + api.php (bridge to Laravel) + .htaccess
 #   sanad-backend/  Laravel app + vendor/, OUTSIDE the web root
 #
-# First run (sanad-backend/ has no artisan yet) uploads everything and creates
-# the storage/ folders. Every later run first downloads the live site and keeps
-# it as a 30-day artifact ("live-backup-before-<commit>") so any deploy can be
-# rolled back by hand.
+# How it uploads: the release is sent as two zips plus a one-shot installer
+# (deploy/hostinger/unpack.php, random name + token, deletes itself) that
+# unpacks them on the server. Sending Laravel's ~7,500 files one by one over
+# FTP takes hours and Hostinger drops the connection.
+#
+# The backend is swapped in with two renames; the previous release stays as
+# sanad-backend.prev until the next deploy. Every run after the first also
+# downloads the live site first and keeps it as a 30-day artifact
+# ("live-backup-before-<commit>").
 #
 # Never touched on the server: sanad-backend/.env and the contents of
 # sanad-backend/storage/ (uploads, logs, sessions).
@@ -44,7 +49,7 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -111,14 +116,14 @@ jobs:
           if ! front="$(run "cls -1a $FRONT_DIR" 2>&1)"; then
             echo "::error::Cannot open '$FRONT_DIR' — create the subdomain sanad.yusufradwan.com in hPanel, or set the FTP_FRONTEND_DIR variable to its web root as this FTP account sees it"; exit 1; fi
           back="$(run "cls -1a $BACK_DIR" 2>/dev/null || true)"
-          if printf '%s\n' "$back" | grep -q 'artisan'; then
-            if ! printf '%s\n' "$front" | grep -q 'api.php'; then
-              echo "::error::'$BACK_DIR' is a live backend but '$FRONT_DIR' has no api.php — check FTP_FRONTEND_DIR"; exit 1; fi
+          if printf '%s\n' "$front" | grep -q 'api.php'; then
+            if ! printf '%s\n' "$back" | grep -q 'artisan'; then
+              echo "::error::'$FRONT_DIR' has api.php but '$BACK_DIR' has no Laravel install — check FTP_BACKEND_DIR"; exit 1; fi
             echo "FIRST_DEPLOY=false" >> "$GITHUB_ENV"
             echo "Existing install found — normal deploy."
           else
             echo "FIRST_DEPLOY=true" >> "$GITHUB_ENV"
-            echo "::notice::First deploy: '$BACK_DIR' has no Laravel install yet — uploading everything."
+            echo "::notice::First deploy: '$FRONT_DIR' has no api.php yet — installing everything."
             echo "--- current content of $FRONT_DIR:"; printf '%s\n' "$front"
           fi
 
@@ -150,146 +155,60 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-      # ── 4) Server folders Laravel writes to (idempotent) ────────────────────
-      - name: Prepare server folders
+      # ── 4) Package: two zips + a one-shot installer ──────────────────────────
+      # Laravel + vendor is ~7,500 files; sending them one by one over Hostinger's
+      # FTP takes hours and the server drops the connection. Instead: upload two
+      # zips, and a copy of deploy/hostinger/unpack.php under a random name that
+      # unpacks them server-side, swaps the backend in, and deletes itself.
+      - name: Package release
+        run: |
+          set -euo pipefail
+          (cd release/sanad-backend && zip -qr -X ../backend.zip .)
+          (cd release/public_html && zip -qr -X ../frontend.zip .)
+          ls -lh release/*.zip
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          echo "DEPLOY_TOKEN=$token" >> "$GITHUB_ENV"
+          # Paths are as the FTP account sees them; the installer needs them
+          # relative to the web root it runs from.
+          up_dir="$(python3 -c 'import os,sys;print(os.path.normpath(os.path.join(os.path.dirname(sys.argv[1].rstrip("/")),"sanad-deploy-tmp")))' "$BACK_DIR")"
+          echo "UPLOAD_DIR=$up_dir" >> "$GITHUB_ENV"
+          back_rel="$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "${BACK_DIR%/}" "${FRONT_DIR%/}")"
+          up_rel="$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$up_dir" "${FRONT_DIR%/}")"
+          echo "backend relative to web root: $back_rel — uploads: $up_rel"
+          sed -e "s|__DEPLOY_TOKEN__|$token|" -e "s|__BACKEND_REL__|$back_rel|" -e "s|__UPLOAD_REL__|$up_rel|" \
+            deploy/hostinger/unpack.php > release/installer.php
+          php -l release/installer.php
+
+      # ── 5) Upload (3 files) and install ─────────────────────────────────────
+      - name: Upload release
         env:
           FTP_PASS: ${{ secrets.FTP_PASSWORD }}
         run: |
-          B="${BACK_DIR%/}"
-          cmds="set ftp:ssl-allow no; set net:max-retries 2; set net:timeout 30; set cmd:fail-exit no"
-          for d in storage storage/app storage/app/public storage/app/private storage/framework \
-                   storage/framework/cache storage/framework/cache/data storage/framework/sessions \
-                   storage/framework/views storage/logs storage/uploads bootstrap bootstrap/cache; do
-            cmds="$cmds; mkdir -p -f $B/$d"
-          done
-          # storage/uploads must never execute anything (same file as in the repo)
-          cmds="$cmds; put -O $B/storage/uploads backend/storage/uploads/.htaccess"
-          # Hostinger's placeholder page would shadow index.html
-          if [ "$FIRST_DEPLOY" = "true" ]; then cmds="$cmds; rm -f ${FRONT_DIR%/}/default.php"; fi
-          lftp -e "$cmds; bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"
+          lftp -e "set ftp:ssl-allow no; set net:max-retries 5; set net:reconnect-interval-base 10; set net:timeout 60; \
+            mkdir -p -f $UPLOAD_DIR; \
+            put -O $UPLOAD_DIR release/backend.zip; \
+            put -O $UPLOAD_DIR release/frontend.zip; \
+            put release/installer.php -o ${FRONT_DIR%/}/_deploy_$DEPLOY_TOKEN.php; \
+            cls -l $UPLOAD_DIR; \
+            bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"
 
-      # ── 5) Upload: backend first, so the new frontend never meets an old API ─
-      # Hostinger's FTP sometimes resets a connection (ECONNRESET); each upload
-      # gets two more tries after a short pause. Re-sending files that already
-      # made it is harmless (they are simply overwritten).
-      - name: Upload backend
-        id: up_back1
-        continue-on-error: true
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ env.FTP_HOST }}
-          username: ${{ env.FTP_USER }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./release/sanad-backend/
-          server-dir: ${{ env.BACK_DIR }}
-          state-name: .ftp-deploy-backend.json
-          timeout: 120000
-          log-level: minimal
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            .env
-            storage/**
+      - name: Install release on the server
+        run: |
+          code=$(curl -sS -o /tmp/install.json -w '%{http_code}' --max-time 600 \
+            -X POST --data-urlencode "token=$DEPLOY_TOKEN" "$SITE_URL/_deploy_$DEPLOY_TOKEN.php" || true)
+          echo "HTTP $code"; cat /tmp/install.json || true
+          [ "$code" = "200" ] && grep -q '"ok": true' /tmp/install.json || { echo "::error::Installer failed (HTTP $code)"; exit 1; }
 
-      - name: Pause before retrying backend upload
-        if: steps.up_back1.outcome == 'failure'
-        run: sleep 30
-
-      - name: Upload backend — retry 1
-        id: up_back2
-        if: steps.up_back1.outcome == 'failure'
-        continue-on-error: true
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ env.FTP_HOST }}
-          username: ${{ env.FTP_USER }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./release/sanad-backend/
-          server-dir: ${{ env.BACK_DIR }}
-          state-name: .ftp-deploy-backend.json
-          timeout: 120000
-          log-level: minimal
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            .env
-            storage/**
-
-      - name: Pause before retrying backend upload
-        if: steps.up_back1.outcome == 'failure' && steps.up_back2.outcome == 'failure'
-        run: sleep 30
-
-      - name: Upload backend — retry 2
-        if: steps.up_back1.outcome == 'failure' && steps.up_back2.outcome == 'failure'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ env.FTP_HOST }}
-          username: ${{ env.FTP_USER }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./release/sanad-backend/
-          server-dir: ${{ env.BACK_DIR }}
-          state-name: .ftp-deploy-backend.json
-          timeout: 120000
-          log-level: minimal
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            .env
-            storage/**
-
-      - name: Upload frontend
-        id: up_front1
-        continue-on-error: true
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ env.FTP_HOST }}
-          username: ${{ env.FTP_USER }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./release/public_html/
-          server-dir: ${{ env.FRONT_DIR }}
-          state-name: .ftp-deploy-frontend.json
-          timeout: 120000
-          log-level: minimal
-
-      - name: Pause before retrying frontend upload
-        if: steps.up_front1.outcome == 'failure'
-        run: sleep 30
-
-      - name: Upload frontend — retry 1
-        id: up_front2
-        if: steps.up_front1.outcome == 'failure'
-        continue-on-error: true
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ env.FTP_HOST }}
-          username: ${{ env.FTP_USER }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./release/public_html/
-          server-dir: ${{ env.FRONT_DIR }}
-          state-name: .ftp-deploy-frontend.json
-          timeout: 120000
-          log-level: minimal
-
-      - name: Pause before retrying frontend upload
-        if: steps.up_front1.outcome == 'failure' && steps.up_front2.outcome == 'failure'
-        run: sleep 30
-
-      - name: Upload frontend — retry 2
-        if: steps.up_front1.outcome == 'failure' && steps.up_front2.outcome == 'failure'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ env.FTP_HOST }}
-          username: ${{ env.FTP_USER }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./release/public_html/
-          server-dir: ${{ env.FRONT_DIR }}
-          state-name: .ftp-deploy-frontend.json
-          timeout: 120000
-          log-level: minimal
-
+      # The installer deletes itself; this is only a safety net if it never ran.
+      - name: Remove installer and uploads
+        if: always() && env.DEPLOY_TOKEN != ''
+        env:
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          lftp -e "set ftp:ssl-allow no; set net:max-retries 2; set net:timeout 30; set cmd:fail-exit no; \
+            rm -f ${FRONT_DIR%/}/_deploy_$DEPLOY_TOKEN.php; rm -f $UPLOAD_DIR/backend.zip; rm -f $UPLOAD_DIR/frontend.zip; rmdir $UPLOAD_DIR; \
+            bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST" >/dev/null 2>&1 || true
 
       # ── 6) Smoke test ───────────────────────────────────────────────────────
       - name: Smoke test

@@ -40,7 +40,6 @@
 
 ### 5) أول رفع
 من تبويب **Actions ← Deploy Sanad to Hostinger (FTP) ← Run workflow** (أو ادمج أي تعديل في `main`).
-أول مرة بيرفع كل حاجة (فيها `vendor` — آلاف الملفات، ممكن تاخد ربع ساعة أو أكتر)، وبيعمل مجلدات `storage`، وبيمسح `default.php` بتاع هوستنجر.
 اختبار الـ API في آخر الرن هيطلع **تحذير** بس في أول مرة لأن `.env` لسه مش موجود — طبيعي.
 
 ### 6) ملف `.env`
@@ -63,11 +62,16 @@ CORS_ALLOWED_ORIGINS=https://sanad.yusufradwan.com
 - https://sanad.yusufradwan.com ← الصفحة الرئيسية، وجرّب تسجيل الدخول.
 
 ## بعد كده
-أي تعديل يتدمج في `main` ← بيترفع لوحده:
+أي تعديل يتدمج في `main` ← بيترفع لوحده (حوالي 3 دقايق):
 1. يبني الواجهة و `composer install --no-dev` — لو البناء فشل مفيش حاجة بتتلمس على السيرفر.
 2. ياخد **نسخة احتياطية** من الموقع الحالي (من غير `vendor` و `.env` و `storage`) ويحفظها 30 يوم في الرن (Artifacts ← `live-backup-before-<commit>`).
-3. يرفع الباك إند الأول وبعدين الواجهة (الملفات المتغيرة بس).
-4. يختبر `/api/v1/health` — لو فشل الرن بيطلع أحمر والنسخة الاحتياطية موجودة للرجوع.
+3. يرفع **3 ملفات بس** بالـ FTP: `backend.zip` و `frontend.zip` وسكريبت تركيب مؤقت باسم عشوائي.
+   (رفع Laravel ملف ملف — حوالي 7,500 ملف — بياخد ساعات وهوستنجر بيقطع الاتصال، فده البديل.)
+4. يشغّل السكريبت مرة واحدة: يفك الباك إند في `sanad-backend.new`، ينقل له `.env` و `storage`، ويبدّل المجلدات.
+   النسخة اللي قبلها بتفضل `sanad-backend.prev` لحد الرفع الجاي. بعدها يفك الواجهة ويمسح ملفات `assets` القديمة. السكريبت بيمسح نفسه في الآخر.
+5. يختبر `/api/v1/health` — لو فشل الرن بيطلع أحمر.
+
+**رجوع سريع للنسخة اللي قبلها (باك إند):** من File Manager غيّر اسم `sanad-backend` لأي اسم، وبعدين `sanad-backend.prev` ← `sanad-backend`، وانقل `.env` و `storage` له.
 
 **مابيتلمسش أبدًا:** `sanad-backend/.env` و محتوى `sanad-backend/storage/` (الملفات المرفوعة، اللوجات، السيشنز).
 
@@ -77,6 +81,7 @@ CORS_ALLOWED_ORIGINS=https://sanad.yusufradwan.com
 | العَرَض | السبب الأغلب |
 |---|---|
 | `{"success":false,"message":"backend_not_found"}` | `sanad-backend` مش جنب `public_html` أو `vendor` ناقص — شغّل الرفع تاني |
+| الرن وقف عند "Installer failed" | شوف الرسالة في اللوج؛ لو `zip extension` فعّل `zip` من PHP Configuration |
 | 500 من `/api/...` | `.env` ناقص أو `APP_KEY` فاضي أو بيانات القاعدة غلط — شوف `sanad-backend/storage/logs/` |
 | `"database":false` (503) | بيانات القاعدة في `.env` غلط |
 | الدخول ينجح وبعدين يخرجك | الموقع مفتوح http بدل https — فعّل SSL |
