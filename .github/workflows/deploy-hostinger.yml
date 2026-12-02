@@ -4,9 +4,10 @@
 # Needs these repository secrets (Settings → Secrets and variables → Actions):
 #   FTP_SERVER, FTP_USERNAME, FTP_PASSWORD
 # Optional repository variables (same page, "Variables" tab), paths as the FTP
-# account sees them — check them once in FileZilla before the first run:
-#   FTP_FRONTEND_DIR  default: /domains/sanad.yusufradwan.com/public_html/
-#   FTP_BACKEND_DIR   default: /domains/sanad.yusufradwan.com/sanad-backend/
+# account sees them. Hostinger's per-site FTP account (u123….sanad.yusufradwan.com)
+# is rooted at domains/sanad.yusufradwan.com/, so these are relative to it:
+#   FTP_FRONTEND_DIR  default: /public_html/
+#   FTP_BACKEND_DIR   default: /sanad-backend/
 #   SITE_URL          default: https://sanad.yusufradwan.com
 #
 # Layout on the server (see deploy/hostinger/README.md):
@@ -36,8 +37,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FRONT_DIR: ${{ vars.FTP_FRONTEND_DIR || '/domains/sanad.yusufradwan.com/public_html/' }}
-  BACK_DIR: ${{ vars.FTP_BACKEND_DIR || '/domains/sanad.yusufradwan.com/sanad-backend/' }}
+  FRONT_DIR: ${{ vars.FTP_FRONTEND_DIR || '/public_html/' }}
+  BACK_DIR: ${{ vars.FTP_BACKEND_DIR || '/sanad-backend/' }}
   SITE_URL: ${{ vars.SITE_URL || 'https://sanad.yusufradwan.com' }}
 
 jobs:
@@ -106,7 +107,7 @@ jobs:
           FTP_PASS: ${{ secrets.FTP_PASSWORD }}
         run: |
           run() { lftp -e "set ftp:ssl-allow no; set net:max-retries 1; set net:timeout 20; $1; bye" -u "$FTP_USER,$FTP_PASS" "$FTP_HOST"; }
-          echo "--- FTP root listing:"; run "ls /; ls; ls domains" | awk '{print $NF}' || true
+          echo "--- FTP root listing:"; run "cls -1a /" || true
           if ! front="$(run "cls -1a $FRONT_DIR" 2>&1)"; then
             echo "::error::Cannot open '$FRONT_DIR' — create the subdomain sanad.yusufradwan.com in hPanel, or set the FTP_FRONTEND_DIR variable to its web root as this FTP account sees it"; exit 1; fi
           back="$(run "cls -1a $BACK_DIR" 2>/dev/null || true)"
@@ -118,6 +119,7 @@ jobs:
           else
             echo "FIRST_DEPLOY=true" >> "$GITHUB_ENV"
             echo "::notice::First deploy: '$BACK_DIR' has no Laravel install yet — uploading everything."
+            echo "--- current content of $FRONT_DIR:"; printf '%s\n' "$front"
           fi
 
       # ── 3) Backup the live site before anything is overwritten ──────────────

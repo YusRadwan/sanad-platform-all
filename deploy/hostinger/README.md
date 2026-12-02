@@ -32,8 +32,8 @@
 في الريبو: **Settings ← Secrets and variables ← Actions**
 - تبويب **Secrets**: `FTP_SERVER` ، `FTP_USERNAME` ، `FTP_PASSWORD` (نفس بيانات FTP اللي في hPanel ← Files ← FTP Accounts).
 - تبويب **Variables** (اختياري — لو المسارات مختلفة):
-  `FTP_FRONTEND_DIR` (الافتراضي `/domains/sanad.yusufradwan.com/public_html/`)
-  `FTP_BACKEND_DIR` (الافتراضي `/domains/sanad.yusufradwan.com/sanad-backend/`)
+  `FTP_FRONTEND_DIR` (الافتراضي `/public_html/` — حساب FTP الخاص بالموقع بيبدأ من مجلد الدومين)
+  `FTP_BACKEND_DIR` (الافتراضي `/sanad-backend/`)
   `SITE_URL` (الافتراضي `https://sanad.yusufradwan.com`)
 
 > الريبو ده Fork — لازم تفعّل Actions مرة من تبويب **Actions** في الريبو.
