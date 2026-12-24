@@ -178,7 +178,7 @@ Set `VITE_BACKEND_URL` if the backend runs on another address.
 - Reply to the owner in Egyptian Arabic. Keep these four files in English.
 
 ### Start of every session
-1. Read `CLAUDE.md` and `PROJECT_STATUS.md` completely.
+1. Read `CLAUDE.md` and `PROJECT_STATUS.md` completely. For any code work, attach the repository `YusRadwan/sanad-platform-all` first.
 2. Read `CHANGELOG.md` when history matters, and `DEPLOYMENT.md` before deployment work.
 3. Verify important claims against the code.
 
@@ -193,6 +193,9 @@ Set `VITE_BACKEND_URL` if the backend runs on another address.
 2. `CHANGELOG.md`: record what changed, in which files, why, the real test results and what remains.
 3. `CLAUDE.md`: update only if rules, architecture or technologies changed.
 4. `DEPLOYMENT.md`: update only if deployment changed.
+5. Copy every changed file to the Claude project, under `claude/`, so new chats see the same state.
+
+The files in this repository are the originals. If a project copy differs, trust the repository and refresh the copy.
 
 ### Before ending every session
 - Separate finished work from unfinished work, and record bugs and blockers.

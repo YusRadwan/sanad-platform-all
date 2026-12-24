@@ -11,6 +11,10 @@ Work that exists only on other branches is listed at the end.
   - Reason: let every session continue from the last working point.
   - Tests: existing suites were run on `5bdeb0a`. Results are in `PROJECT_STATUS.md`.
   - Remaining: known issues were documented, not fixed. Application code was not modified.
+- **Copies of the four files in the Claude project**, so a new chat can start from the current state. The rule to keep them in sync is in `CLAUDE.md`, section 10.
+
+### Deployment
+- **Live API confirmed healthy** by the owner: `/api/v1/health` on `sanad.yusufradwan.com` returned `"database":true`. No deployment was made.
 
 ## 2026-12-02
 

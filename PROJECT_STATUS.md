@@ -7,7 +7,7 @@
 
 Feature-complete codebase in the deployment and stabilisation phase. The application code has not changed since the redesign of 2026-11-21. The work of 2026-12-02 was deployment only.
 
-**The new site's API was not working after the last deployment.** On 2026-12-02 the homepage loaded, but the health check returned HTTP 500. Whether this was fixed later is unverified.
+**The API of `sanad.yusufradwan.com` is up and connected to its database.** The owner opened the health endpoint on 2026-12-24 and it returned `"database":true`. Login, courses and other features on the live site were not tested.
 
 ## Test results on 2026-12-24
 
@@ -78,7 +78,7 @@ Other debt:
 
 Suggested order, to be confirmed by the owner:
 
-1. Confirm that `sanad.yusufradwan.com` is the production site and check that it works.
+1. Test the main flows on `sanad.yusufradwan.com` and confirm that it is the production site.
 2. Decide whether to bring the video analytics branch into `main`.
 3. Update the vulnerable frontend packages.
 4. Fix the five failing tests, then restore automated tests before deployment.
@@ -90,33 +90,32 @@ Suggested order, to be confirmed by the owner:
 
 ## Current working point
 
-The four files are on the branch `docs/project-documentation`, waiting for review and merge. Video analytics is the only unfinished feature found, on the branches above.
+The four files are in `main` through pull request #10, with copies in the Claude project. No task is in progress. Video analytics is the only unfinished feature found, on the branches above.
 
 ## Deployment status
 
 - **Method:** automatic FTP deployment to `sanad.yusufradwan.com` on every push to `main`.
 - **Last deployment:** `5bdeb0a` on 2026-12-02. It was the first successful upload, after three failed runs the same day.
-- **Its health check:** homepage OK, `/api/v1/health` returned HTTP 500. The run is green because a first deployment only warns. The workflow expects this until `.env` is created and the database is imported.
+- **Its health check:** homepage OK, `/api/v1/health` returned HTTP 500. The run is green because a first deployment only warns. The workflow expects this until `.env` is created and the database is imported. The endpoint was healthy on 2026-12-24.
 - **Older test site:** deployed manually over SSH. The last frontend run (2026-11-21) and backend run (2026-11-16) succeeded.
 - **Runs on the test site:** database backup and `video_watch_sessions` migration on 2026-11-09, demo catalogue seeder on 2026-11-21. All succeeded.
 - **Migrations on the new site:** manual, state unknown.
 
 ## Blockers
 
-None for development. The new site needs a working `.env` and database if they were not set up after 2026-12-02. That requires hPanel access.
+None known.
 
 ## Not verified
 
-- Whether the new site's API works today.
+- Whether login, courses, exams and uploads work on the live site.
 - The production database engine, version, migration state and data.
 - Whether any backup runs regularly, and whether a restore was ever tested.
 - The project history before 2026-10-06.
 
 ## Next steps
 
-1. Review and merge `docs/project-documentation` with `[skip ci]` in the merge message.
-2. Open `https://sanad.yusufradwan.com/api/v1/health` and expect `"database":true`.
-3. If it fails, complete the `.env` and database steps in `deploy/hostinger/README.md`, then run the checks in `DEPLOYMENT.md`.
-4. Confirm whether the `orchid-gerbil` site is still in use. If not, retire its workflows.
-5. Activate a course for a test student and confirm that the student can open it.
-6. Decide on the video analytics merge, then start the package updates on a new branch.
+1. On the live site, test login for each role, a course page, a video, an exam and an upload.
+2. Activate a course for a test student and confirm that the student can open it.
+3. Confirm whether the `orchid-gerbil` site is still in use. If not, retire its workflows.
+4. Decide on the video analytics merge.
+5. Update the vulnerable frontend packages on a new branch, then fix the five failing tests.
