@@ -7,7 +7,7 @@
 
 Feature-complete codebase in the deployment and stabilisation phase. The application code has not changed since the redesign of 2026-11-21. The work of 2026-12-02 was deployment only.
 
-**The state of the live site is unverified.** See "Not verified" below.
+**The new site's API was not working after the last deployment.** On 2026-12-02 the homepage loaded, but the health check returned HTTP 500. Whether this was fixed later is unverified.
 
 ## Test results on 2026-12-24
 
@@ -54,6 +54,7 @@ Run on commit `5bdeb0a` in a temporary environment with PHP 8.3.6, MySQL 8.0.46 
 3. **`StorageIsolationTest` fails.** `backend/public/nginx.conf.example` is not on the allowed file list. Commit `1649fa8` moves the file to `docs/deployment/`.
 4. **Vulnerable frontend packages.** Direct packages affected: `vite`, `vitest`, `axios`, `dompurify`, `react-router`. npm reports fixes for all 13 advisories.
 5. **Reset-password permission key guards no route.** An admin employee can change a student's password without holding `admin_reset_student_password.manage` (decision 10.40).
+6. **A green first deployment can hide a broken API.** The workflow only warns on a first deployment, as happened on 2026-12-02.
 
 ## Technical debt
 
@@ -94,28 +95,28 @@ The four files are on the branch `docs/project-documentation`, waiting for revie
 ## Deployment status
 
 - **Method:** automatic FTP deployment to `sanad.yusufradwan.com` on every push to `main`.
-- **Last deployment commit:** `5bdeb0a` on 2026-12-02. Its run result was not checked.
-- **Older test site:** deployed manually over SSH. The handoff notes report a successful backend deployment on 2026-11-16.
-- **Migrations:** manual. Which ones ran in production is unknown.
+- **Last deployment:** `5bdeb0a` on 2026-12-02. It was the first successful upload, after three failed runs the same day.
+- **Its health check:** homepage OK, `/api/v1/health` returned HTTP 500. The run is green because a first deployment only warns. The workflow expects this until `.env` is created and the database is imported.
+- **Older test site:** deployed manually over SSH. The last frontend run (2026-11-21) and backend run (2026-11-16) succeeded.
+- **Runs on the test site:** database backup and `video_watch_sessions` migration on 2026-11-09, demo catalogue seeder on 2026-11-21. All succeeded.
+- **Migrations on the new site:** manual, state unknown.
 
 ## Blockers
 
-None for development. Verifying production needs access to the site, GitHub Actions and the database.
+None for development. The new site needs a working `.env` and database if they were not set up after 2026-12-02. That requires hPanel access.
 
 ## Not verified
 
-- Whether the live site and its API respond.
-- The results of the GitHub Actions runs.
+- Whether the new site's API works today.
 - The production database engine, version, migration state and data.
-- Whether backups run anywhere, and whether a restore was ever tested.
-- Whether the demo catalogue seeder ran in production.
+- Whether any backup runs regularly, and whether a restore was ever tested.
 - The project history before 2026-10-06.
 
 ## Next steps
 
 1. Review and merge `docs/project-documentation` with `[skip ci]` in the merge message.
 2. Open `https://sanad.yusufradwan.com/api/v1/health` and expect `"database":true`.
-3. Check the latest "Deploy Sanad to Hostinger (FTP)" run in GitHub Actions.
+3. If it fails, complete the `.env` and database steps in `deploy/hostinger/README.md`, then run the checks in `DEPLOYMENT.md`.
 4. Confirm whether the `orchid-gerbil` site is still in use. If not, retire its workflows.
 5. Activate a course for a test student and confirm that the student can open it.
 6. Decide on the video analytics merge, then start the package updates on a new branch.

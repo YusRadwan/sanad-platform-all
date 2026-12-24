@@ -24,6 +24,7 @@ Work that exists only on other branches is listed at the end.
 - **File-by-file upload replaced** by two zip files and a one-time installer (`5bdeb0a`). The previous backend is kept as `sanad-backend.prev`.
   - Files: `deploy-hostinger.yml`, `deploy/hostinger/unpack.php`, `build-release.sh`, `README.md`.
   - Reason: uploading about 7,500 files took over an hour and the connection dropped.
+  - Result: the upload succeeded and the homepage loaded, but the API health check returned HTTP 500. The three earlier runs that day failed.
 
 ### Fixed
 - **Storage skeleton written to the wrong folder** when `build-release.sh` received a relative path (`5bdeb0a`).
@@ -36,6 +37,7 @@ Work that exists only on other branches is listed at the end.
   - Reason: let visitors see courses and prices before signing up.
 - **Demo catalogue seeder** with 5 teachers and 11 courses, plus a manual workflow (`5481ed3`).
   - Files: `backend/database/seeders/DemoCatalogSeeder.php`, `.github/workflows/seed-demo-catalog-production.yml`.
+  - Result: the workflow ran successfully on the test site the same day.
 - **Student page frame with section tabs** (`b0185ad`).
   - Files: `frontend/src/components/Student/StudentShell.tsx` and the student pages.
   - Reason: these sections were only reachable from the header menu.
@@ -96,7 +98,7 @@ Work that exists only on other branches is listed at the end.
 ### Database
 - **Guarded workflow for the `video_watch_sessions` migration added** (`ae597ae`, `4dd73bc`, `fd85b86`).
   - Files: `migrate-video-watch-sessions-production.yml`.
-  - Note: the migration file is on the video analytics branches, not in `main`. Whether it ran is unknown.
+  - Note: the migration file is on the video analytics branches, not in `main`. The workflow ran successfully on the test site the same day.
 
 ## 2026-11-01
 

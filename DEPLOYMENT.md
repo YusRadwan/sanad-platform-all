@@ -101,7 +101,7 @@ cd .. && deploy/hostinger/build-release.sh release
 4. Uploads two zip files and a one-time installer.
 5. Unpacks the new backend, moves `.env` and `storage` into it, and swaps the folders.
 6. Unpacks the frontend and deletes old assets.
-7. Checks `/api/v1/health`.
+7. Checks `/api/v1/health`. On a first deployment a failure is only a warning, so **a green run does not prove that the API works**. Always do the checks in section 13.
 
 **To merge without deploying** (documentation only): put `[skip ci]` in the merge commit message.
 
